@@ -11,7 +11,7 @@ export function changedFields(item: ClassroomItem, old: (Omit<ClassroomItem, "mo
   });
 }
 
-export async function saveClassroom(id: number, items: ClassroomItem[], user: {id: number; role: string}, monitor?: string) {
+export async function saveClassroom(id: number, items: ClassroomItem[], user: {id: number; role: string}, monitor?: string, originalIds?: number[]) {
   const client = await getDbPool().connect();
   try {
     await client.query("BEGIN");
@@ -20,7 +20,11 @@ export async function saveClassroom(id: number, items: ClassroomItem[], user: {i
     if (!assignment.rowCount || (!admin && assignment.rows[0].teacher_user_id !== user.id)) throw Error("Assignment changed");
     const { rows } = await client.query("SELECT * FROM classroom_items WHERE assignment_id=$1 ORDER BY stt,id FOR UPDATE", [id]);
     const byId = new Map(rows.map(row => [row.id, row]));
-    if (monitor !== undefined && rows.some((row, i) => row.id !== items[i]?.id)) {
+    const expected = originalIds ?? items.filter(item => item.id).map(item => item.id);
+    const retained = items.filter(item => item.id != null).map(item => item.id);
+    if (monitor !== undefined && (expected.length !== rows.length ||
+        rows.some((row, i) => row.id !== expected[i]) ||
+        retained.some(id => !byId.has(id)) || new Set(retained).size !== retained.length)) {
       await client.query("ROLLBACK");
       return false;
     }
@@ -29,7 +33,7 @@ export async function saveClassroom(id: number, items: ClassroomItem[], user: {i
     }
     const values = items.map((item, index) => {
       // Imported rows do not carry a database ID. Match their position in the template.
-      const old = item.id ? byId.get(item.id) : rows[index];
+      const old = monitor === undefined ? rows[index] : byId.get(item.id);
       const pending = changedFields(item, old, admin);
       return [id, index + 1, ...fields.map(f => String(item[f] ?? "")),
         pending.length ? "PENDING" : "APPROVED", JSON.stringify(pending), user.id];

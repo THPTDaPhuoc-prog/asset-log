@@ -1,18 +1,70 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { UserPlus, Search, KeyRound, Lock, Unlock } from "lucide-react";
-import type { Department, ManagedUser, UserRole } from "./types";
+import { UserPlus, Search, KeyRound, Pencil, Trash2, Lock, Unlock } from "lucide-react";
+import type { AcademicYear, ClassroomAssignment, Department, ManagedUser, UserRole } from "./types";
 
 interface AdminUsersTabProps {
   departments: Department[];
+  year?: AcademicYear;
+  currentUserId: number;
 }
 
-export default function AdminUsersTab({ departments }: AdminUsersTabProps) {
+export default function AdminUsersTab({ departments, year, currentUserId }: AdminUsersTabProps) {
   const [users, setUsers] = useState<ManagedUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [roleFilter, setRoleFilter] = useState<string>("ALL");
+
+  const [rooms, setRooms] = useState<ClassroomAssignment[]>([]);
+  const [editing, setEditing] = useState<ManagedUser | null>(null);
+  const [selection, setSelection] = useState<number[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const label = (room: ClassroomAssignment) => [room.class_name || "Chưa đặt tên lớp", room.room_number].join(" · ");
+  const assigned = (u: ManagedUser) => rooms.filter(r => r.teacher_user_id === u.id);
+  const description = (u: ManagedUser) => [
+    ...assigned(u).map(label), ...u.departments.map(d => d.name)
+  ].join(", ") || (u.role === "ADMIN" ? "Tất cả" : "Chưa phân công");
+
+  function edit(u: ManagedUser) {
+    setEditing(u);
+    setSelection(u.role === "GVCN" ? assigned(u).map(r => r.assignment_id) : u.departments.map(d => d.id));
+  }
+
+  async function change(method: "PATCH" | "DELETE", body: object) {
+    setBusy(true);
+    try {
+      const response = await fetch("/api/users", {
+        method, headers: {"Content-Type":"application/json"}, body: JSON.stringify(body)
+      });
+      if (!response.ok) throw Error((await response.json()).error || "Không lưu được thay đổi");
+      setEditing(null);
+      await loadUsers();
+    } catch (e) {
+      window.alert(e instanceof Error ? e.message : "Lỗi kết nối.");
+    } finally { setBusy(false); }
+  }
+
+  function saveRooms(u: ManagedUser) {
+    const previousDepartments = u.departments.map(d => d.id);
+    const changing = u.role === "GVCN" ? rooms.filter(r =>
+      selection.includes(r.assignment_id) !== (r.teacher_user_id === u.id)) : [];
+    const transfers = changing.filter(r => r.teacher_user_id && r.teacher_user_id !== u.id);
+    if (transfers.length && !window.confirm("Chuyển các lớp sau cho " + u.full_name + "?\n" +
+      transfers.map(r => label(r) + " (đang do " + r.teacher_name + " phụ trách)").join("\n"))) return;
+    return change("PATCH", {id:u.id, assignments:{
+      yearId: year?.id, previousDepartments,
+      departmentIds: u.role === "DEPT_MANAGER" ? selection : previousDepartments,
+      classrooms: changing.map(r => ({id:r.assignment_id, previous:r.teacher_user_id, selected:selection.includes(r.assignment_id)}))
+    }});
+  }
+
+  function deleteUser(u: ManagedUser) {
+    if (window.confirm("Xóa vĩnh viễn tài khoản " + u.full_name + " (@" + u.username + ")?\nTài khoản sẽ mất quyền truy cập và bị gỡ phân công ở mọi năm học. Các phòng, lớp và tài sản vẫn được giữ lại.")) {
+      void change("DELETE", {id:u.id, username:u.username});
+    }
+  }
 
   // New user form
   const [showCreate, setShowCreate] = useState(false);
@@ -30,9 +82,15 @@ export default function AdminUsersTab({ departments }: AdminUsersTabProps) {
   async function loadUsers() {
     setLoading(true);
     try {
-      const res = await fetch("/api/users");
-      const data = await res.json();
-      if (res.ok) setUsers(data.users || []);
+      setError("");
+      const [res, classes] = await Promise.all([
+        fetch("/api/users"), year ? fetch("/api/classrooms?academicYearId=" + year.id) : null
+      ]);
+      if (!res.ok || (classes && !classes.ok)) throw Error();
+      setRooms(classes ? (await classes.json()).classrooms : []);
+      setUsers((await res.json()).users);
+    } catch {
+      setError("Không tải được danh sách phân công. Vui lòng tải lại trang.");
     } finally {
       setLoading(false);
     }
@@ -91,7 +149,8 @@ export default function AdminUsersTab({ departments }: AdminUsersTabProps) {
     if (
       q &&
       !u.username.toLowerCase().includes(q) &&
-      !u.full_name.toLowerCase().includes(q)
+      !u.full_name.toLowerCase().includes(q) &&
+      !description(u).toLowerCase().includes(q)
     ) {
       return false;
     }
@@ -126,7 +185,7 @@ export default function AdminUsersTab({ departments }: AdminUsersTabProps) {
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Tìm tên, username..."
+              placeholder="Tìm tên, lớp, phòng…"
               className="pl-8 pr-3 py-1.5 text-sm border border-slate-300 rounded-lg bg-white w-48"
             />
           </div>
@@ -150,6 +209,38 @@ export default function AdminUsersTab({ departments }: AdminUsersTabProps) {
         </div>
       </div>
 
+      {editing && (
+        <dialog ref={el => { if (el && !el.open) el.showModal(); }}
+          aria-label="Sửa phân công" onCancel={e => {e.preventDefault(); if (!busy) setEditing(null);}}
+          className="m-auto w-[min(94vw,720px)] max-h-[90vh] rounded-xl shadow-xl backdrop:bg-slate-900/40">
+          <div className="p-5 border-b border-slate-200">
+            <h3 className="font-semibold text-slate-900">Sửa phân công · {editing.full_name}</h3>
+            <p className="text-sm text-slate-600 mt-1">{editing.role === "GVCN" ?
+              "Năm học " + year?.name + " · Chọn lớp và phòng phụ trách. Bỏ chọn để gỡ phân công." :
+              "Chọn các phòng ban phụ trách. Phân công phòng ban áp dụng cho mọi năm học."}</p>
+          </div>
+          <div className="p-4 grid sm:grid-cols-2 gap-2 max-h-[55vh] overflow-y-auto">
+            {(editing.role === "GVCN" ? rooms.map(r => ({id:r.assignment_id, name:label(r), owner:r.teacher_name})) :
+              departments.map(d => ({id:d.id, name:d.name, owner:""}))).map(option => {
+              const checked = selection.includes(option.id);
+              return <label key={option.id} className={"flex items-center gap-3 p-2 rounded-lg border text-sm cursor-pointer " +
+                (checked ? "border-blue-500 bg-blue-50 text-blue-900" : "border-slate-200")}>
+                <input type="checkbox" checked={checked} disabled={busy} onChange={() =>
+                  setSelection(prev => checked ? prev.filter(x => x !== option.id) : [...prev,option.id])} />
+                <span>{option.name}
+                  {editing.role === "GVCN" && <small className="block text-slate-500">{option.owner || "Chưa có GVCN"}</small>}
+                </span>
+              </label>;
+            })}
+          </div>
+          <div className="flex justify-end gap-3 p-4 border-t border-slate-200 text-sm">
+            <button disabled={busy} onClick={() => setEditing(null)} className="px-3 py-2">Hủy</button>
+            <button disabled={busy} onClick={() => saveRooms(editing)} className="rounded-lg bg-blue-700 text-white px-4 py-2">
+              {busy ? "Đang lưu…" : "Lưu phân công"}
+            </button>
+          </div>
+        </dialog>
+      )}
       {showCreate && (
         <form
           onSubmit={handleCreateUser}
@@ -272,7 +363,7 @@ export default function AdminUsersTab({ departments }: AdminUsersTabProps) {
       )}
 
       <div className="p-4 overflow-x-auto">
-        {loading ? (
+        {error ? <p role="alert">{error}</p> : loading ? (
           <div className="py-12 text-center text-slate-500 text-sm">Đang tải danh sách tài khoản...</div>
         ) : (
           <table className="w-full border-collapse text-sm min-w-[780px]">
@@ -281,7 +372,7 @@ export default function AdminUsersTab({ departments }: AdminUsersTabProps) {
                 <th className="px-3 py-2.5 font-semibold">Tên đăng nhập</th>
                 <th className="px-3 py-2.5 font-semibold">Họ và tên</th>
                 <th className="px-3 py-2.5 font-semibold">Vai trò</th>
-                <th className="px-3 py-2.5 font-semibold">Phòng ban phụ trách</th>
+                <th className="px-3 py-2.5 font-semibold">Lớp / Phòng phụ trách</th>
                 <th className="px-3 py-2.5 font-semibold text-center">Trạng thái</th>
                 <th className="px-3 py-2.5 font-semibold text-right">Thao tác</th>
               </tr>
@@ -294,18 +385,16 @@ export default function AdminUsersTab({ departments }: AdminUsersTabProps) {
                   </td>
                   <td className="px-3 py-2.5 font-medium text-slate-900">{u.full_name}</td>
                   <td className="px-3 py-2.5">
-                    <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${roleBadge(u.role)}`}>
+                    <span className={`whitespace-nowrap px-2 py-0.5 rounded-full text-xs font-medium ${roleBadge(u.role)}`}>
                       {roleLabel(u.role)}
                     </span>
                   </td>
                   <td className="px-3 py-2.5 text-xs text-slate-600">
-                    {u.departments.length > 0
-                      ? u.departments.map((d) => d.name).join(", ")
-                      : "—"}
+                    {description(u)}
                   </td>
                   <td className="px-3 py-2.5 text-center">
                     <span
-                      className={`px-2 py-0.5 rounded-full text-xs font-medium ${
+                      className={`whitespace-nowrap px-2 py-0.5 rounded-full text-xs font-medium ${
                         u.is_active
                           ? "bg-emerald-100 text-emerald-700"
                           : "bg-red-100 text-red-700"
@@ -314,7 +403,11 @@ export default function AdminUsersTab({ departments }: AdminUsersTabProps) {
                       {u.is_active ? "Hoạt động" : "Đã khóa"}
                     </span>
                   </td>
-                  <td className="px-3 py-2.5 text-right space-x-1.5">
+                  <td className="px-3 py-2.5 text-right space-x-1.5 space-y-1 min-w-[225px]">
+                    {u.role !== "ADMIN" && <button disabled={busy} onClick={() => edit(u)}
+                      className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded-md bg-blue-50 text-blue-800 hover:bg-blue-100 cursor-pointer">
+                      <Pencil size={14} /> Sửa phòng
+                    </button>}
                     <button
                       onClick={() => resetPassword(u)}
                       className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md cursor-pointer"
@@ -344,6 +437,10 @@ export default function AdminUsersTab({ departments }: AdminUsersTabProps) {
                         )}
                       </button>
                     )}
+                    {u.id !== currentUserId && <button disabled={busy} onClick={() => deleteUser(u)}
+                      className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded-md text-red-700 hover:bg-red-100 cursor-pointer">
+                      <Trash2 size={14} /> Xóa tài khoản
+                    </button>}
                   </td>
                 </tr>
               ))}

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import { getSessionUser } from "@/lib/auth";
-import { ensureDbInitialized } from "@/lib/db";
+import { getDbPool, ensureDbInitialized } from "@/lib/db";
 
 export async function GET() {
   const user = await getSessionUser();
@@ -62,15 +62,15 @@ export async function POST(req: Request) {
 
   const hash = await bcrypt.hash(String(password), 10);
   const res = await db.execute({
-    sql: "INSERT INTO users (username, password_hash, full_name, role, is_active) VALUES (?, ?, ?, ?, 1)",
+    sql: "INSERT INTO users (username, password_hash, full_name, role, is_active) VALUES (?, ?, ?, ?, 1) RETURNING id",
     args: [cleanUsername, hash, String(full_name).trim(), String(role)],
   });
-  const newUserId = Number(res.lastInsertRowid);
+  const newUserId = Number(res.rows[0].id);
 
   if (role === "DEPT_MANAGER" && Array.isArray(departmentIds)) {
     for (const deptId of departmentIds) {
       await db.execute({
-        sql: "INSERT OR IGNORE INTO user_departments (user_id, department_id) VALUES (?, ?)",
+        sql: "INSERT INTO user_departments (user_id, department_id) VALUES (?, ?) ON CONFLICT DO NOTHING",
         args: [newUserId, Number(deptId)],
       });
     }
@@ -85,7 +85,9 @@ export async function PATCH(req: Request) {
     return NextResponse.json({ error: "Chỉ Admin mới có quyền" }, { status: 403 });
   }
 
-  const { id, full_name, is_active, newPassword, departmentIds, role } = await req.json();
+  const body = await req.json();
+  const { id, full_name, is_active, newPassword, departmentIds, role } = body;
+  if (body.assignments) return updateAssignments(id, body.assignments);
   if (!id) return NextResponse.json({ error: "Thiếu ID tài khoản" }, { status: 400 });
 
   const db = await ensureDbInitialized();
@@ -122,11 +124,66 @@ export async function PATCH(req: Request) {
     });
     for (const deptId of departmentIds) {
       await db.execute({
-        sql: "INSERT OR IGNORE INTO user_departments (user_id, department_id) VALUES (?, ?)",
+        sql: "INSERT INTO user_departments (user_id, department_id) VALUES (?, ?) ON CONFLICT DO NOTHING",
         args: [Number(id), Number(deptId)],
       });
     }
   }
 
   return NextResponse.json({ ok: true });
+}
+
+async function updateAssignments(id: number, body: {
+  yearId: number; departmentIds: number[]; previousDepartments: number[];
+  classrooms: {id: number; previous: number | null; selected: boolean}[];
+}) {
+  const { yearId, departmentIds, previousDepartments, classrooms } = body;
+  const bad = (error: string) => NextResponse.json({ error }, { status: 409 });
+  if (!Number.isInteger(id) || !Array.isArray(departmentIds) || !Array.isArray(previousDepartments) ||
+      !Array.isArray(classrooms) || !departmentIds.every(Number.isInteger) ||
+      classrooms.some(c => !Number.isInteger(c.id) || typeof c.selected !== "boolean" ||
+        (c.previous !== null && !Number.isInteger(c.previous)) || (!c.selected && c.previous !== id))) {
+    return bad("Phân công không hợp lệ.");
+  }
+  const client = await getDbPool().connect();
+  try {
+    await client.query("BEGIN");
+    const target = await client.query("SELECT role FROM users WHERE id=$1 FOR UPDATE", [id]);
+    if (!target.rowCount || (classrooms.length && (target.rows[0].role !== "GVCN" || !Number.isInteger(yearId)))) {
+      throw Error("Invalid assignment");
+    }
+    const current = await client.query("SELECT department_id FROM user_departments WHERE user_id=$1 FOR UPDATE", [id]);
+    if (current.rowCount !== previousDepartments.length || current.rows.some(r => !previousDepartments.includes(r.department_id))) {
+      throw Error("Departments changed");
+    }
+    await client.query("DELETE FROM user_departments WHERE user_id=$1 AND NOT (department_id = ANY($2::int[]))", [id, departmentIds]);
+    await client.query("INSERT INTO user_departments (user_id,department_id) SELECT $1,unnest($2::int[]) ON CONFLICT DO NOTHING", [id, departmentIds]);
+    for (const room of classrooms) {
+      const result = await client.query(
+        "UPDATE classroom_assignments SET teacher_user_id=$1,updated_at=CURRENT_TIMESTAMP WHERE id=$2 AND academic_year_id=$3 AND teacher_user_id IS NOT DISTINCT FROM $4",
+        [room.selected ? id : null, room.id, yearId, room.previous]
+      );
+      if (!result.rowCount) throw Error("Classroom changed");
+    }
+    await client.query("COMMIT");
+    return NextResponse.json({ok:true});
+  } catch {
+    await client.query("ROLLBACK");
+    return bad("Không thể lưu phân công. Tải lại trang để kiểm tra danh sách phòng và lớp mới nhất.");
+  } finally {
+    client.release();
+  }
+}
+
+export async function DELETE(req: Request) {
+  const user = await getSessionUser();
+  if (user?.role !== "ADMIN") return NextResponse.json({error:"Không có quyền"}, {status:403});
+  const {id, username} = await req.json();
+  if (!Number.isInteger(id) || id === user.id || !username) {
+    return NextResponse.json({error:"Không thể xóa tài khoản này."}, {status:400});
+  }
+  const db = await ensureDbInitialized();
+  const result = await db.execute("DELETE FROM users WHERE id=? AND username=? RETURNING id", [id, username]);
+  if (!result.rows.length) return NextResponse.json({error:"Không tìm thấy tài khoản."}, {status:404});
+  return NextResponse.json({ok:true});
 }

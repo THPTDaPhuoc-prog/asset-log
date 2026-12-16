@@ -3,6 +3,7 @@
 import React, { useEffect, useState, useRef } from "react";
 import {
   Plus,
+  Trash2,
   Save,
   Download,
   Upload,
@@ -49,8 +50,15 @@ export default function ClassroomEditor({
   const focusNew = useRef(false);
   const lastName = useRef<HTMLInputElement>(null);
   const columns = ["ten_tai_san", "quy_cach", "don_vi_tinh", "so_luong", "tinh_trang", "ghi_chu"] as const;
+  const originalById = new Map(original.current.map(row => [row.id, row]));
+  function removeRow(index: number) {
+    const row = items[index];
+    if (!window.confirm("Xóa dòng " + row.stt + (row.ten_tai_san ? " (" + row.ten_tai_san + ")" : "") + "? Thay đổi có hiệu lực khi lưu biên bản.")) return;
+    setItems(prev => prev.filter((_, i) => i !== index).map((item, i) => ({...item, stt: i + 1})));
+    setNotice(null);
+  }
   const dirty = items.length !== original.current.length || monitorName !== (detail?.monitor_name || "") ||
-    items.some((item, i) => columns.some(field => item[field] !== original.current[i]?.[field]));
+    items.some(item => !item.id || columns.some(field => item[field] !== originalById.get(item.id)?.[field]));
   useEffect(() => {
     if (focusNew.current) {
       lastName.current?.focus();
@@ -110,7 +118,7 @@ export default function ClassroomEditor({
       const res = await fetch("/api/classroom-items", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ assignmentId, monitorName, items }),
+        body: JSON.stringify({ assignmentId, monitorName, items, originalIds: original.current.map(row => row.id) }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -341,6 +349,7 @@ export default function ClassroomEditor({
               <th className="border border-slate-300 px-2 py-2.5 min-w-[160px] bg-blue-50">
                 GHI CHÚ
               </th>
+              <th className="border border-slate-300 w-16">Xóa</th>
             </tr>
           </thead>
           <tbody>
@@ -350,7 +359,7 @@ export default function ClassroomEditor({
                   <td className="border border-slate-300 text-center text-slate-600">{item.stt}</td>
                   {columns.map(field => {
                     const pending = item.modified_fields?.includes(field);
-                    const edited = item[field].trim() !== (original.current[idx]?.[field] ?? "").trim();
+                    const edited = item[field].trim() !== (originalById.get(item.id)?.[field] ?? "").trim();
                     const red = pending || (userRole === "GVCN" && edited);
                     return (
                       <td key={field} className={`border border-slate-300 p-0 ${red ? "bg-red-200 text-red-950" : ""}`}>
@@ -374,6 +383,13 @@ export default function ClassroomEditor({
                       </td>
                     );
                   })}
+                  <td className="border border-slate-300 text-center">
+                    <button type="button" title="Xóa dòng" aria-label={"Xóa dòng " + item.stt}
+                      disabled={saving || importing} onClick={() => removeRow(idx)}
+                      className="inline-flex items-center gap-1 p-1.5 rounded text-red-700 hover:bg-red-100 cursor-pointer">
+                      <Trash2 size={15} /> Xóa
+                    </button>
+                  </td>
                 </tr>
               );
             })}

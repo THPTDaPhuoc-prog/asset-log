@@ -97,8 +97,8 @@ export async function PUT(req: Request) {
   const user = await getSessionUser();
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-  const { assignmentId, monitorName, items } = await req.json();
-  if (!assignmentId || !Array.isArray(items)) {
+  const { assignmentId, monitorName, items, originalIds } = await req.json();
+  if (!assignmentId || !Array.isArray(items) || typeof monitorName !== "string" || (originalIds !== undefined && !Array.isArray(originalIds))) {
     return NextResponse.json({ error: "Dữ liệu không hợp lệ" }, { status: 400 });
   }
 
@@ -107,7 +107,7 @@ export async function PUT(req: Request) {
     return NextResponse.json({ error: "Không có quyền chỉnh sửa phòng học này" }, { status: 403 });
   }
 
-  const saved = await saveClassroom(Number(assignmentId), items, user, monitorName);
+  const saved = await saveClassroom(Number(assignmentId), items, user, monitorName, originalIds);
   if (!saved) return NextResponse.json({ error: "Biên bản đã được cập nhật ở nơi khác. Hãy sao chép phần vừa sửa rồi tải lại trang." }, { status: 409 });
   return NextResponse.json({ ok: true });
 }

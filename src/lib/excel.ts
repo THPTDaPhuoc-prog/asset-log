@@ -228,7 +228,7 @@ export async function buildClassroomWorkbook(data: ClassroomExportData): Promise
   // Row 5
   ws.mergeCells("A5:G5");
   const r5 = ws.getCell("A5");
-  r5.value = data.inventoryNote;
+  r5.value = null;
   r5.font = { name: "Times New Roman", size: 10, italic: true };
   r5.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
   ws.getRow(5).height = 20;

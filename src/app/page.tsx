@@ -321,7 +321,7 @@ export default function HomePage() {
 
         {/* Admin Users Tab */}
         {user.role === "ADMIN" && adminTab === "users" && (
-          <AdminUsersTab departments={departments} />
+          <AdminUsersTab key={currentYear?.id} year={currentYear} currentUserId={user.id} departments={departments} />
         )}
 
         {/* GVCN View */}

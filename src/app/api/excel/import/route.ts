@@ -1,3 +1,4 @@
+import { saveClassroom } from "@/lib/classroom-save";
 import { NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/auth";
 import { ensureDbInitialized } from "@/lib/db";
@@ -99,32 +100,8 @@ export async function POST(req: Request) {
 
     if (type === "classroom") {
       const { items } = await parseClassroomExcel(buffer);
-      await db.execute({
-        sql: "DELETE FROM classroom_items WHERE assignment_id = ?",
-        args: [targetId],
-      });
-
-      for (let i = 0; i < items.length; i++) {
-        const it = items[i];
-        await db.execute({
-          sql: `INSERT INTO classroom_items (
-            assignment_id, stt, ten_tai_san, quy_cach, don_vi_tinh, so_luong, tinh_trang, ghi_chu, approval_status, updated_by
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          args: [
-            targetId,
-            it.stt || i + 1,
-            it.ten_tai_san,
-            it.quy_cach,
-            it.don_vi_tinh,
-            it.so_luong,
-            it.tinh_trang,
-            it.ghi_chu,
-            statusToSet,
-            user.id,
-          ],
-        });
-      }
-
+      if (!items.length) return NextResponse.json({ error: "Không có tài sản trong tệp" }, { status: 400 });
+      await saveClassroom(targetId, items, user);
       return NextResponse.json({ ok: true, count: items.length });
     }
 

@@ -184,7 +184,7 @@ export async function buildClassroomWorkbook(data: ClassroomExportData): Promise
       orientation: "portrait",
       fitToPage: true,
       fitToWidth: 1,
-      fitToHeight: 1,
+      fitToHeight: data.items.length > 30 ? 0 : 1,
     },
   });
 
@@ -253,8 +253,8 @@ export async function buildClassroomWorkbook(data: ClassroomExportData): Promise
     cell.border = THIN_BORDER;
   });
 
-  // Rows 8..37 (30 items)
-  for (let i = 0; i < 30; i++) {
+  const count = Math.max(30, data.items.length);
+  for (let i = 0; i < count; i++) {
     const rowNum = 8 + i;
     const item = data.items[i] || {
       stt: i + 1,
@@ -307,43 +307,43 @@ export async function buildClassroomWorkbook(data: ClassroomExportData): Promise
     }
   }
 
-  ws.mergeCells("A38:G38");
+  ws.mergeCells(`A${count + 8}:G${count + 8}`);
 
   // Signatures
-  ws.mergeCells("A40:B40");
-  ws.getCell("A40").value = "Lớp trưởng";
-  ws.getCell("A40").font = { name: "Times New Roman", size: 11, bold: true };
-  ws.getCell("A40").alignment = { horizontal: "center", vertical: "middle" };
+  ws.mergeCells(`A${count + 10}:B${count + 10}`);
+  ws.getCell(`A${count + 10}`).value = "Lớp trưởng";
+  ws.getCell(`A${count + 10}`).font = { name: "Times New Roman", size: 11, bold: true };
+  ws.getCell(`A${count + 10}`).alignment = { horizontal: "center", vertical: "middle" };
 
-  ws.mergeCells("C40:D40");
-  ws.getCell("C40").value = "GVCN";
-  ws.getCell("C40").font = { name: "Times New Roman", size: 11, bold: true };
-  ws.getCell("C40").alignment = { horizontal: "center", vertical: "middle" };
+  ws.mergeCells(`C${count + 10}:D${count + 10}`);
+  ws.getCell(`C${count + 10}`).value = "GVCN";
+  ws.getCell(`C${count + 10}`).font = { name: "Times New Roman", size: 11, bold: true };
+  ws.getCell(`C${count + 10}`).alignment = { horizontal: "center", vertical: "middle" };
 
-  ws.mergeCells("F40:G40");
-  ws.getCell("F40").value = "KT. HIỆU TRƯỞNG";
-  ws.getCell("F40").font = { name: "Times New Roman", size: 11, bold: true };
-  ws.getCell("F40").alignment = { horizontal: "center", vertical: "middle" };
+  ws.mergeCells(`F${count + 10}:G${count + 10}`);
+  ws.getCell(`F${count + 10}`).value = "KT. HIỆU TRƯỞNG";
+  ws.getCell(`F${count + 10}`).font = { name: "Times New Roman", size: 11, bold: true };
+  ws.getCell(`F${count + 10}`).alignment = { horizontal: "center", vertical: "middle" };
 
-  ws.mergeCells("F41:G41");
-  ws.getCell("F41").value = "PHÓ HIỆU TRƯỞNG";
-  ws.getCell("F41").font = { name: "Times New Roman", size: 11, bold: true };
-  ws.getCell("F41").alignment = { horizontal: "center", vertical: "middle" };
+  ws.mergeCells(`F${count + 11}:G${count + 11}`);
+  ws.getCell(`F${count + 11}`).value = "PHÓ HIỆU TRƯỞNG";
+  ws.getCell(`F${count + 11}`).font = { name: "Times New Roman", size: 11, bold: true };
+  ws.getCell(`F${count + 11}`).alignment = { horizontal: "center", vertical: "middle" };
 
-  ws.mergeCells("A46:B46");
-  ws.getCell("A46").value = data.monitorName || "……………………………..";
-  ws.getCell("A46").font = { name: "Times New Roman", size: 11 };
-  ws.getCell("A46").alignment = { horizontal: "center", vertical: "middle" };
+  ws.mergeCells(`A${count + 16}:B${count + 16}`);
+  ws.getCell(`A${count + 16}`).value = data.monitorName || "……………………………..";
+  ws.getCell(`A${count + 16}`).font = { name: "Times New Roman", size: 11 };
+  ws.getCell(`A${count + 16}`).alignment = { horizontal: "center", vertical: "middle" };
 
-  ws.mergeCells("C46:D46");
-  ws.getCell("C46").value = data.teacherName || "…………………………";
-  ws.getCell("C46").font = { name: "Times New Roman", size: 11 };
-  ws.getCell("C46").alignment = { horizontal: "center", vertical: "middle" };
+  ws.mergeCells(`C${count + 16}:D${count + 16}`);
+  ws.getCell(`C${count + 16}`).value = data.teacherName || "…………………………";
+  ws.getCell(`C${count + 16}`).font = { name: "Times New Roman", size: 11 };
+  ws.getCell(`C${count + 16}`).alignment = { horizontal: "center", vertical: "middle" };
 
-  ws.mergeCells("F46:G46");
-  ws.getCell("F46").value = data.vicePrincipalName || "Huỳnh Thị Thục Nghi";
-  ws.getCell("F46").font = { name: "Times New Roman", size: 11, bold: true };
-  ws.getCell("F46").alignment = { horizontal: "center", vertical: "middle" };
+  ws.mergeCells(`F${count + 16}:G${count + 16}`);
+  ws.getCell(`F${count + 16}`).value = data.vicePrincipalName || "Huỳnh Thị Thục Nghi";
+  ws.getCell(`F${count + 16}`).font = { name: "Times New Roman", size: 11, bold: true };
+  ws.getCell(`F${count + 16}`).alignment = { horizontal: "center", vertical: "middle" };
 
   const buffer = await wb.xlsx.writeBuffer();
   return Buffer.from(buffer);
@@ -449,9 +449,10 @@ export async function parseClassroomExcel(buffer: Buffer): Promise<{
   if (!ws) throw new Error("File Excel không có sheet nào");
 
   const items = [];
-  for (let r = 8; r <= 37; r++) {
+  for (let r = 8; r <= ws.rowCount; r++) {
     const row = ws.getRow(r);
     const sttVal = cellToNumber(row.getCell(1).value);
+    if (r > 37 && sttVal === null && (!cellToString(row.getCell(2).value) || row.getCell(2).isMerged)) break;
     items.push({
       stt: sttVal ?? r - 7,
       ten_tai_san: cellToString(row.getCell(2).value),

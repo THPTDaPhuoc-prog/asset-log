@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState, useRef } from "react";
 import {
+  Plus,
   Save,
   Download,
   Upload,
@@ -44,6 +45,28 @@ export default function ClassroomEditor({
   const [saving, setSaving] = useState(false);
   const [importing, setImporting] = useState(false);
   const [notice, setNotice] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+  const original = useRef<ClassroomItem[]>([]);
+  const focusNew = useRef(false);
+  const lastName = useRef<HTMLInputElement>(null);
+  const columns = ["ten_tai_san", "quy_cach", "don_vi_tinh", "so_luong", "tinh_trang", "ghi_chu"] as const;
+  const dirty = items.length !== original.current.length || monitorName !== (detail?.monitor_name || "") ||
+    items.some((item, i) => columns.some(field => item[field] !== original.current[i]?.[field]));
+  useEffect(() => {
+    if (focusNew.current) {
+      lastName.current?.focus();
+      focusNew.current = false;
+    }
+  }, [items.length]);
+
+  function addRow() {
+    focusNew.current = true;
+    setNotice(null);
+    setItems(prev => [...prev, {
+      stt: prev.length + 1, ten_tai_san: "", quy_cach: "", don_vi_tinh: "",
+      so_luong: "", tinh_trang: "", ghi_chu: ""
+    }]);
+  }
+
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -60,7 +83,8 @@ export default function ClassroomEditor({
       if (res.ok) {
         setDetail(data.assignment);
         setMonitorName(data.assignment.monitor_name || "");
-        setItems(data.items || []);
+        original.current = data.items || [];
+        setItems(original.current);
       } else {
         setNotice({ type: "err", text: data.error || "Không thể tải biên bản" });
       }
@@ -92,7 +116,8 @@ export default function ClassroomEditor({
       if (!res.ok) {
         setNotice({ type: "err", text: data.error || "Lưu thất bại" });
       } else {
-        setNotice({ type: "ok", text: "Đã lưu Biên bản kiểm kê phòng học thành công!" });
+        await loadData();
+        setNotice({ type: "ok", text: "Đã lưu biên bản kiểm kê." });
         onSaved?.();
       }
     } catch {
@@ -102,28 +127,36 @@ export default function ClassroomEditor({
     }
   }
 
-  async function handleApprove() {
+  async function handleApprove(itemId?: number, field?: string) {
+    if (dirty || saving) return;
+    setSaving(true);
     setNotice(null);
     try {
       const res = await fetch("/api/classroom-items", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ assignmentId }),
+        body: JSON.stringify({ assignmentId, itemId, field }),
       });
       const data = await res.json();
       if (res.ok) {
-        setNotice({ type: "ok", text: "Đã xác nhận thay đổi thành công (chuyển sang màu xanh lá)!" });
         await loadData();
+        setNotice({ type: "ok", text: itemId ? "Đã duyệt ô đã chọn." : "Đã duyệt tất cả thay đổi." });
       } else {
         setNotice({ type: "err", text: data.error || "Xác nhận thất bại" });
       }
     } catch {
       setNotice({ type: "err", text: "Lỗi kết nối máy chủ" });
+    } finally {
+      setSaving(false);
     }
   }
   async function handleImportExcel(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (dirty && !window.confirm("Nhập Excel sẽ thay thế các thay đổi chưa lưu. Tiếp tục?")) {
+      e.target.value = "";
+      return;
+    }
     setImporting(true);
     setNotice(null);
     try {
@@ -137,8 +170,8 @@ export default function ClassroomEditor({
       if (!res.ok) {
         setNotice({ type: "err", text: data.error || "Import thất bại" });
       } else {
-        setNotice({ type: "ok", text: `Đã nhập ${data.count} dòng từ Excel thành công!` });
         await loadData();
+        setNotice({ type: "ok", text: `Đã nhập ${data.count} dòng từ Excel thành công!` });
         onSaved?.();
       }
     } catch {
@@ -200,6 +233,10 @@ export default function ClassroomEditor({
         <div className="flex flex-wrap items-center gap-2">
           {(userRole === "ADMIN" || userRole === "GVCN") && (
             <>
+              <button type="button" onClick={addRow} disabled={saving || importing}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-blue-800 bg-blue-50 border border-blue-300 hover:bg-blue-100 rounded-lg cursor-pointer">
+                <Plus className="w-4 h-4" /> Thêm dòng
+              </button>
               <input
                 ref={fileInputRef}
                 type="file"
@@ -209,7 +246,7 @@ export default function ClassroomEditor({
               />
               <button
                 onClick={() => fileInputRef.current?.click()}
-                disabled={importing}
+                disabled={importing || saving}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg cursor-pointer"
               >
                 <Upload className="w-4 h-4 text-amber-600" />
@@ -227,18 +264,19 @@ export default function ClassroomEditor({
 
           {userRole === "ADMIN" && (
             <button
-              onClick={handleApprove}
+              onClick={() => handleApprove()}
+              disabled={dirty || saving || importing}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-emerald-800 bg-emerald-100 border border-emerald-300 hover:bg-emerald-200 rounded-lg cursor-pointer shadow-sm"
-              title="Xác nhận thay đổi từ GVCN (chuyển đỏ thành xanh lá trên hệ thống)"
+              title="Duyệt tất cả ô màu đỏ"
             >
               <CheckCircle2 className="w-4 h-4 text-emerald-700" />
-              Xác nhận thay đổi
+              Duyệt tất cả
             </button>
           )}
 
           <button
             onClick={handleSave}
-            disabled={saving}
+            disabled={saving || importing}
             className="inline-flex items-center gap-1.5 px-4 py-1.5 text-sm font-medium text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-60 rounded-lg shadow-sm cursor-pointer"
           >
             <Save className="w-4 h-4" />
@@ -271,6 +309,7 @@ export default function ClassroomEditor({
           </label>
           <input
             type="text"
+            disabled={saving || importing}
             value={monitorName}
             onChange={(e) => setMonitorName(e.target.value)}
             placeholder="Nhập tên lớp trưởng..."
@@ -279,6 +318,12 @@ export default function ClassroomEditor({
         </div>
         <p className="text-xs italic text-slate-500">{detail.inventory_note}</p>
       </div>
+
+      <p className="mx-4 mt-3 text-xs text-slate-600">
+        <span className="rounded bg-red-200 px-2 py-1 text-red-950">Ô đỏ</span>{" "}
+        {userRole === "ADMIN" ? "GVCN đã sửa. Nhấn dấu ✓ để duyệt từng ô hoặc chọn Duyệt tất cả." : "Thay đổi của giáo viên đang chờ duyệt."}
+        {dirty && <strong className="ml-2 text-amber-800">Có thay đổi chưa lưu. Hãy bấm Lưu biên bản.</strong>}
+      </p>
 
       {/* Table */}
       <div className="p-4 overflow-x-auto">
@@ -300,63 +345,35 @@ export default function ClassroomEditor({
           </thead>
           <tbody>
             {items.map((item, idx) => {
-              const isPending = item.approval_status === "PENDING";
-              const rowClass = userRole === "ADMIN" && isPending ? "bg-red-50 text-red-900" : "hover:bg-slate-50/80";
               return (
-                <tr key={idx} className={rowClass}>
-                  <td className="border border-slate-300 px-2 py-1.5 text-center font-medium text-slate-600">
-                    {item.stt}
-                  </td>
-                  <td className="border border-slate-300 p-0">
-                    <input
-                      type="text"
-                      value={item.ten_tai_san}
-                      onChange={(e) => updateItem(idx, "ten_tai_san", e.target.value)}
-                      className="w-full px-2.5 py-1.5 bg-transparent focus:bg-blue-50/40 focus:outline-none"
-                    />
-                  </td>
-                  <td className="border border-slate-300 p-0">
-                    <input
-                      type="text"
-                      value={item.quy_cach}
-                      onChange={(e) => updateItem(idx, "quy_cach", e.target.value)}
-                      className="w-full px-2.5 py-1.5 bg-transparent focus:bg-blue-50/40 focus:outline-none text-center"
-                    />
-                  </td>
-                  <td className="border border-slate-300 p-0">
-                    <input
-                      type="text"
-                      value={item.don_vi_tinh}
-                      onChange={(e) => updateItem(idx, "don_vi_tinh", e.target.value)}
-                      className="w-full px-2.5 py-1.5 bg-transparent focus:bg-blue-50/40 focus:outline-none text-center"
-                    />
-                  </td>
-                  <td className="border border-slate-300 p-0">
-                    <input
-                      type="text"
-                      value={item.so_luong}
-                      onChange={(e) => updateItem(idx, "so_luong", e.target.value)}
-                      placeholder="0"
-                      className="w-full px-2 py-1.5 bg-transparent focus:bg-blue-50/40 focus:outline-none text-center font-medium"
-                    />
-                  </td>
-                  <td className="border border-slate-300 p-0">
-                    <input
-                      type="text"
-                      value={item.tinh_trang}
-                      onChange={(e) => updateItem(idx, "tinh_trang", e.target.value)}
-                      placeholder="VD: Tốt / Hư hỏng..."
-                      className="w-full px-2.5 py-1.5 bg-transparent focus:bg-blue-50/40 focus:outline-none"
-                    />
-                  </td>
-                  <td className="border border-slate-300 p-0">
-                    <input
-                      type="text"
-                      value={item.ghi_chu}
-                      onChange={(e) => updateItem(idx, "ghi_chu", e.target.value)}
-                      className="w-full px-2.5 py-1.5 bg-transparent focus:bg-blue-50/40 focus:outline-none"
-                    />
-                  </td>
+                <tr key={idx} className="hover:bg-slate-50/80">
+                  <td className="border border-slate-300 text-center text-slate-600">{item.stt}</td>
+                  {columns.map(field => {
+                    const pending = item.modified_fields?.includes(field);
+                    const edited = item[field].trim() !== (original.current[idx]?.[field] ?? "").trim();
+                    const red = pending || (userRole === "GVCN" && edited);
+                    return (
+                      <td key={field} className={`border border-slate-300 p-0 ${red ? "bg-red-200 text-red-950" : ""}`}>
+                        <div className="flex items-center">
+                          <input type="text" value={item[field]} disabled={saving || importing}
+                            ref={field === "ten_tai_san" && idx === items.length - 1 ? lastName : undefined}
+                            aria-label={`Dòng ${idx + 1} - ${field}`}
+                            placeholder={field === "so_luong" ? "0" : field === "tinh_trang" ? "VD: Tốt / Hư hỏng" : ""}
+                            onChange={e => updateItem(idx, field, e.target.value)}
+                            className={`min-w-0 w-full px-2 py-1.5 bg-transparent focus:outline-blue-500 ${["quy_cach","don_vi_tinh","so_luong"].includes(field) ? "text-center" : ""}`}
+                          />
+                          {userRole === "ADMIN" && pending && item.id && (
+                            <button type="button" title="Duyệt ô này" aria-label="Duyệt ô này"
+                              disabled={dirty || saving || importing}
+                              onClick={() => handleApprove(item.id, field)}
+                              className="p-1 text-red-900 hover:text-emerald-800 disabled:opacity-40">
+                              <CheckCircle2 className="w-4 h-4" />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    );
+                  })}
                 </tr>
               );
             })}

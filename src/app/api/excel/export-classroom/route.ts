@@ -52,7 +52,7 @@ export async function GET(req: Request) {
     args: [assignmentId],
   });
 
-  const isAdmin = user.role === "ADMIN";
+
   const buffer = await buildClassroomWorkbook({
     academicYear: String(assign.academic_year_name),
     className: String(assign.class_name),
@@ -66,9 +66,9 @@ export async function GET(req: Request) {
       ten_tai_san: String(r.ten_tai_san),
       quy_cach: String(r.quy_cach),
       don_vi_tinh: String(r.don_vi_tinh),
-      so_luong: isAdmin ? String(r.so_luong) : "",
-      tinh_trang: isAdmin ? String(r.tinh_trang) : "",
-      ghi_chu: isAdmin ? String(r.ghi_chu) : "",
+      so_luong: String(r.so_luong),
+      tinh_trang: String(r.tinh_trang),
+      ghi_chu: String(r.ghi_chu),
     })),
   });
 

@@ -1,3 +1,4 @@
+import { saveClassroom } from "@/lib/classroom-save";
 import { NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/auth";
 import { ensureDbInitialized } from "@/lib/db";
@@ -106,97 +107,8 @@ export async function PUT(req: Request) {
     return NextResponse.json({ error: "Không có quyền chỉnh sửa phòng học này" }, { status: 403 });
   }
 
-  const db = await ensureDbInitialized();
-  if (monitorName !== undefined) {
-    await db.execute({
-      sql: "UPDATE classroom_assignments SET monitor_name = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-      args: [String(monitorName).trim(), Number(assignmentId)],
-    });
-  }
-
-  let existingMap = new Map<number, any>();
-  if (user.role !== "ADMIN") {
-    const oldRes = await db.execute({
-      sql: `SELECT id, stt, ten_tai_san, quy_cach, don_vi_tinh, so_luong, tinh_trang, ghi_chu, modified_fields
-            FROM classroom_items WHERE assignment_id = ?
-            ORDER BY stt ASC, id ASC`,
-      args: [Number(assignmentId)],
-    });
-    oldRes.rows.forEach((row: any, idx: number) => {
-      if (row.id) {
-        existingMap.set(Number(row.id), row);
-      }
-      existingMap.set(idx, row);
-    });
-  }
-
-  await db.execute({
-    sql: "DELETE FROM classroom_items WHERE assignment_id = ?",
-    args: [Number(assignmentId)],
-  });
-
-  for (let idx = 0; idx < items.length; idx++) {
-    const it = items[idx];
-    let modifiedFields: string[] = [];
-
-    if (user.role === "ADMIN") {
-      modifiedFields = [];
-    } else {
-      const oldItem = (it.id && existingMap.get(Number(it.id))) || existingMap.get(idx);
-      let existingFields: string[] = [];
-      if (oldItem && oldItem.modified_fields) {
-        try {
-          existingFields = JSON.parse(String(oldItem.modified_fields));
-        } catch {
-          existingFields = [];
-        }
-      }
-
-      const fieldsToCheck: string[] = [
-        "ten_tai_san", "quy_cach", "don_vi_tinh", "so_luong", "tinh_trang", "ghi_chu"
-      ];
-
-      const newFieldSet = new Set<string>(existingFields);
-
-      if (oldItem) {
-        for (const f of fieldsToCheck) {
-          const newVal = it[f] !== undefined && it[f] !== null ? String(it[f]).trim() : "";
-          const oldVal = oldItem[f] !== undefined && oldItem[f] !== null ? String(oldItem[f]).trim() : "";
-          if (newVal !== oldVal) {
-            newFieldSet.add(f);
-          }
-        }
-      } else {
-        for (const f of fieldsToCheck) {
-          newFieldSet.add(f);
-        }
-      }
-
-      modifiedFields = Array.from(newFieldSet);
-    }
-
-    const statusToSet = modifiedFields.length > 0 ? "PENDING" : "APPROVED";
-
-    await db.execute({
-      sql: `INSERT INTO classroom_items (
-        assignment_id, stt, ten_tai_san, quy_cach, don_vi_tinh, so_luong, tinh_trang, ghi_chu, approval_status, modified_fields, updated_by
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      args: [
-        Number(assignmentId),
-        idx + 1,
-        String(it.ten_tai_san || ""),
-        String(it.quy_cach || ""),
-        String(it.don_vi_tinh || ""),
-        String(it.so_luong ?? ""),
-        String(it.tinh_trang || ""),
-        String(it.ghi_chu || ""),
-        statusToSet,
-        JSON.stringify(modifiedFields),
-        user.id,
-      ],
-    });
-  }
-
+  const saved = await saveClassroom(Number(assignmentId), items, user, monitorName);
+  if (!saved) return NextResponse.json({ error: "Biên bản đã được cập nhật ở nơi khác. Hãy sao chép phần vừa sửa rồi tải lại trang." }, { status: 409 });
   return NextResponse.json({ ok: true });
 }
 
@@ -234,16 +146,10 @@ export async function PATCH(req: Request) {
       });
     }
   } else {
-    const allItems = await db.execute({
-      sql: "SELECT id FROM classroom_items WHERE assignment_id = ?",
+    await db.execute({
+      sql: "UPDATE classroom_items SET modified_fields = '[]', approval_status = 'APPROVED' WHERE assignment_id = ?",
       args: [Number(assignmentId)],
     });
-    for (const row of allItems.rows) {
-      await db.execute({
-        sql: "UPDATE classroom_items SET modified_fields = '[]', approval_status = 'APPROVED' WHERE id = ?",
-        args: [Number(row.id)],
-      });
-    }
   }
 
   return NextResponse.json({ ok: true });
